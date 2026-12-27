@@ -552,3 +552,75 @@ def test_theta_pi_stays_centered_for_static_models():
         # above 0.05 indicates the simulation has drifted off the point forecast.
         drift = float(np.abs(samples.mean(axis=1) - mean).max())
         assert drift < 0.05, f"{mtype} PI drifted from the point forecast by {drift:.3f}"
+
+
+def test_forward_theta_preserves_additive_decomposition(air_passengers):
+    from statsforecast.models import AutoTheta
+
+    res = auto_theta(air_passengers, m=12, decomposition_type="additive")
+    fwd = forward_theta(res, air_passengers)
+    assert fwd["decomposition_type"] == "additive"
+    assert fwd.get("decompose", False)
+    np.testing.assert_allclose(
+        forecast_theta(fwd, h=12)["mean"],
+        forecast_theta(res, h=12)["mean"],
+    )
+
+    model = AutoTheta(season_length=12, decomposition_type="additive").fit(
+        air_passengers
+    )
+    np.testing.assert_allclose(
+        model.forward(air_passengers, h=12)["mean"],
+        model.predict(h=12)["mean"],
+    )
+
+
+def test_auto_theta_stores_decomposition_type_without_decomposition(air_passengers):
+    # Non-seasonal series with m=12 does not trigger decomposition during fit,
+    # but forwarding onto a seasonal series must still use the configured type.
+    rng = np.random.default_rng(0)
+    y_nonseasonal = np.linspace(10.0, 20.0, 36) + rng.normal(0, 0.1, 36)
+    res = auto_theta(y_nonseasonal, m=12, decomposition_type="additive")
+    assert not res.get("decompose", False)
+    assert res["decomposition_type"] == "additive"
+
+    fwd = forward_theta(res, air_passengers)
+    assert fwd.get("decompose", False)
+    assert fwd["decomposition_type"] == "additive"
+
+
+@pytest.mark.parametrize(
+    "distribution", ["normal", "laplace", "t", "skew-normal", "ged"]
+)
+def test_forward_theta_preserves_distribution(air_passengers, distribution):
+    from statsforecast.models import AutoTheta
+
+    model = AutoTheta(
+        season_length=12,
+        model="STM",
+        decomposition_type="additive",
+        distribution=distribution,
+    ).fit(air_passengers)
+    fwd = forward_theta(model.model_, air_passengers)
+
+    assert fwd["distribution"] == distribution
+    assert fwd["decomposition_type"] == "additive"
+    assert fwd["par"] == model.model_["par"]
+    assert ("nu" in fwd) == (distribution == "t")
+    assert ("alpha_dist" in fwd) == (distribution == "skew-normal")
+    assert ("beta_dist" in fwd) == (distribution == "ged")
+    if distribution != "normal":
+        assert fwd["sigma2"] > 0.0
+        assert math.isfinite(fwd["aic"])
+        assert math.isfinite(fwd["loglik"])
+
+    np.testing.assert_allclose(
+        forecast_theta(fwd, h=12)["mean"],
+        forecast_theta(model.model_, h=12)["mean"],
+    )
+
+    out = model.forward(air_passengers, h=12, level=[80, 95])
+    assert np.all(out["lo-95"] < out["lo-80"])
+    assert np.all(out["lo-80"] < out["mean"])
+    assert np.all(out["mean"] < out["hi-80"])
+    assert np.all(out["hi-80"] < out["hi-95"])

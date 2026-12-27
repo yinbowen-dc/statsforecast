@@ -199,21 +199,25 @@ def thetamodel(
         dist_lower, dist_upper = dist_tail_bounds(distribution, n_dist)
         lower_ext = np.concatenate([lower, dist_lower])
         upper_ext = np.concatenate([upper, dist_upper])
-        opt_res = _theta.optimize_dist(
-            x0_ext, lower_ext, upper_ext,
-            par["initial_smoothed"], par["alpha"], par["theta"],
-            optimize_params["initial_smoothed"], optimize_params["alpha"],
-            optimize_params["theta"], y, model_type, nmse,
-            switch_distribution(distribution, _theta),
-        )
-        fred = results(*opt_res)
-        fit_par = fred.x[:n_struct] if n_dist > 0 else fred.x
-        fit_par_dist = fred.x[-n_dist:] if n_dist > 0 else np.array([])
-        jj = 0
-        for key in ("initial_smoothed", "alpha", "theta"):
-            if optimize_params[key]:
-                par[key] = fit_par[jj]
-                jj += 1
+        if len(x0_ext) > 0:
+            opt_res = _theta.optimize_dist(
+                x0_ext, lower_ext, upper_ext,
+                par["initial_smoothed"], par["alpha"], par["theta"],
+                optimize_params["initial_smoothed"], optimize_params["alpha"],
+                optimize_params["theta"], y, model_type, nmse,
+                switch_distribution(distribution, _theta),
+            )
+            fred = results(*opt_res)
+            fit_par = fred.x[:n_struct] if n_dist > 0 else fred.x
+            fit_par_dist = fred.x[-n_dist:] if n_dist > 0 else np.array([])
+            jj = 0
+            for key in ("initial_smoothed", "alpha", "theta"):
+                if optimize_params[key]:
+                    par[key] = fit_par[jj]
+                    jj += 1
+        else:
+            fred = None
+            fit_par_dist = np.array([])
 
     amse, e, states, mse = _theta.pegels_resid(
         y,
@@ -244,7 +248,12 @@ def thetamodel(
         n_dist_count = 1 if distribution == "laplace" else 2
         np_eff = n_free + n_dist_count
         if distribution == "laplace":
-            neg2logL = 2 * n_eff * fred.fn + n_eff * (2 + np.log(4))
+            if fred is not None:
+                laplace_nll = fred.fn
+            else:
+                b_hat = float(np.nanmean(np.abs(e[3:])))
+                laplace_nll = np.log(b_hat) if b_hat > 0.0 else np.inf
+            neg2logL = 2 * n_eff * laplace_nll + n_eff * (2 + np.log(4))
         else:
             neg2logL = 2 * n_eff * fred.fn
         aic, bic, aicc = aic_bic_aicc(neg2logL, np_eff, n_eff)
@@ -558,8 +567,8 @@ def auto_theta(
         else:
             model["residuals"] = model["residuals"] + y_decompose
         model["decompose"] = decompose
-        model["decomposition_type"] = decomposition_type
         model["seas_forecast"] = dict(seas_forecast)
+    model["decomposition_type"] = decomposition_type
     return model
 
 
@@ -569,6 +578,8 @@ def forward_theta(fitted_model, y):
     initial_smoothed = fitted_model["par"]["initial_smoothed"]
     alpha = fitted_model["par"]["alpha"]
     theta = fitted_model["par"]["theta"]
+    decomposition_type = fitted_model.get("decomposition_type", "multiplicative")
+    distribution = fitted_model.get("distribution", "normal")
     return auto_theta(
         y=y,
         m=m,
@@ -576,4 +587,6 @@ def forward_theta(fitted_model, y):
         initial_smoothed=initial_smoothed,
         alpha=alpha,
         theta=theta,
+        decomposition_type=decomposition_type,
+        distribution=distribution,
     )
