@@ -112,3 +112,56 @@ def test_mfles_predict_matches_previously_fitted_model():
     refitted = MFLES()
     refitted.fit(y, seasonal_period=[2, 4])
     np.testing.assert_allclose(refitted.predict(8), expected, rtol=1e-6)
+
+
+def test_mfles_constant_series_preserves_original_scale():
+    for y, kwargs in [
+        (np.full(20, 10.0), {}),
+        (np.full(20, -5.0), {"multiplicative": False}),
+        (np.full(10, 0.1), {}),
+        (np.full(16, 10.0), {"seasonal_period": 4}),
+        (np.full(20, 10.0), {"seasonal_period": 4, "multiplicative": True}),
+    ]:
+        model = MFLES(verbose=0)
+        fitted = model.fit(y, **kwargs)
+        forecast = model.predict(5)
+
+        np.testing.assert_allclose(fitted, np.full_like(y, y[-1]))
+        np.testing.assert_allclose(forecast, np.full(5, y[-1]))
+        assert model.const is None
+        assert model.multiplicative is False
+
+
+def test_mfles_short_series_preserves_original_scale():
+    for y, kwargs in [
+        (np.array([10.0, 20.0, 30.0]), {}),
+        (np.array([10.0, 20.0, 30.0]), {"seasonal_period": 4}),
+        (np.array([10.0, 20.0, 30.0]), {"multiplicative": True}),
+        (np.array([7.5]), {}),
+    ]:
+        model = MFLES(verbose=0)
+        X = np.ones((len(y), 2))
+        X_future = np.ones((4, 2))
+        fitted = model.fit(y, X=X, **kwargs)
+        forecast = model.predict(4, X=X_future)
+
+        np.testing.assert_allclose(fitted, np.full(len(y), y[-1]))
+        np.testing.assert_allclose(forecast, np.full(4, y[-1]))
+        assert model.const is None
+        assert model.multiplicative is False
+
+
+def test_mfles_refit_after_multiplicative_clears_const():
+    model = MFLES(verbose=0)
+    y_seasonal = 10.0 + np.tile([1.0, 2.0, 3.0, 4.0], 6)
+    model.fit(y_seasonal, seasonal_period=4)
+    assert model.const is not None
+
+    y_short = np.array([10.0, 20.0, 30.0])
+    fitted = model.fit(y_short)
+    forecast = model.predict(3)
+
+    np.testing.assert_allclose(fitted, np.full(3, 30.0))
+    np.testing.assert_allclose(forecast, np.full(3, 30.0))
+    assert model.const is None
+    assert model.multiplicative is False

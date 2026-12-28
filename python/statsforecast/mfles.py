@@ -358,6 +358,21 @@ class MFLES:
         n = len(y)
         y = _ensure_float(y)
         self.exogenous_lr = exogenous_lr
+        if n < 4 or np.all(y == y[0]):
+            if self.verbose:
+                if n < 4:
+                    print("series is too short (<4), defaulting to naive")
+                else:
+                    print(f"input is constant with value {y[0]}, defaulting to naive")
+            self.const = None
+            self.multiplicative = False
+            self.trend = np.append(y[-1], y[-1])
+            self.seasonality = np.zeros(len(y))
+            self.trend_penalty = False
+            self.mean = y[-1]
+            self.std = 0
+            self.exo_model = [Zeros()]
+            return np.tile(y[-1], len(y))
         if multiplicative is None:
             if seasonal_period is None:
                 multiplicative = False
@@ -378,19 +393,6 @@ class MFLES:
         if seasonal_period is not None:
             if not isinstance(seasonal_period, list):
                 seasonal_period = [seasonal_period]
-        if n < 4 or np.all(y == np.mean(y)):
-            if self.verbose:
-                if n < 4:
-                    print("series is too short (<4), defaulting to naive")
-                else:
-                    print(f"input is constant with value {y[0]}, defaulting to naive")
-            self.trend = np.append(y[-1], y[-1])
-            self.seasonality = np.zeros(len(y))
-            self.trend_penalty = False
-            self.mean = y[-1]
-            self.std = 0
-            self.exo_model = [Zeros()]
-            return np.tile(y[-1], len(y))
         og_y = y
         self.og_y = og_y
         y = y.copy()
